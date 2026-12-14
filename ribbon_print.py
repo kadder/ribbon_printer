@@ -12,11 +12,34 @@ CFG_FILE = os.path.join(os.path.expanduser("~"), ".ribbon_print.json")
 def mm(v): return int(round(float(v) * MM))
 
 def find_fonts():
-    dirs = [r"C:\Windows\Fonts", "/usr/share/fonts/truetype"]
+    """Все шрифты системы: реестр Windows (с настоящими названиями) + папки шрифтов."""
     out = {}
+    if sys.platform == "win32":
+        try:
+            import winreg
+            sysdir = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+            for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                try: k = winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts")
+                except OSError: continue
+                for i in range(winreg.QueryInfoKey(k)[1]):
+                    name, path, _ = winreg.EnumValue(k, i)
+                    if not path.lower().endswith((".ttf", ".otf", ".ttc")): continue
+                    if not os.path.isabs(path): path = os.path.join(sysdir, path)
+                    if os.path.exists(path):
+                        out[name.split(" (")[0].split(" & ")[0]] = path
+        except Exception:
+            pass
+        dirs = [os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"),
+                os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Windows", "Fonts")]
+    else:
+        h = os.path.expanduser("~")
+        dirs = ["/System/Library/Fonts", "/Library/Fonts", h + "/Library/Fonts", "/usr/share/fonts", h + "/.fonts"]
+    have = {os.path.normcase(p) for p in out.values()}
     for d in dirs:
-        for p in glob.glob(os.path.join(d, "**", "*.ttf"), recursive=True):
-            out[os.path.splitext(os.path.basename(p))[0]] = p
+        for ext in ("ttf", "otf", "ttc"):
+            for p in glob.glob(os.path.join(d, "**", "*." + ext), recursive=True):
+                if os.path.normcase(p) not in have:
+                    out.setdefault(os.path.splitext(os.path.basename(p))[0], p)
     return dict(sorted(out.items(), key=lambda kv: kv[0].lower()))
 
 # ---------- рисование этикетки (по горизонтали: длина ленты x ширина ленты) ----------
@@ -90,6 +113,12 @@ def tspl(img_h, o, copies):
     return head + data + f"\r\nPRINT 1,{copies}\r\n".encode()
 
 def send_raw(printer, payload):
+    import re, socket
+    m = re.fullmatch(r"\s*([\w.\-]+):?(\d+)?\s*", printer)
+    if m and re.fullmatch(r"\d+\.\d+\.\d+\.\d+", m.group(1)):  # сетевой принтер: IP[:порт], по умолчанию 9100
+        with socket.create_connection((m.group(1), int(m.group(2) or 9100)), timeout=10) as c:
+            c.sendall(payload)
+        return
     if sys.platform != "win32":  # macOS/Linux: CUPS raw
         import subprocess, tempfile
         with tempfile.NamedTemporaryFile(delete=False, suffix=".prn") as t: t.write(payload)
@@ -129,13 +158,14 @@ class App(tk.Tk):
         s.align = tk.StringVar(value="центр"); s.side = tk.StringVar(value="слева"); s.dir = tk.StringVar(value="вдоль ленты")
         L = ttk.Frame(s, padding=8); L.grid(row=0, column=0, sticky="n")
         R = ttk.Frame(s, padding=8); R.grid(row=0, column=1, sticky="nsew"); s.columnconfigure(1, weight=1); s.rowconfigure(0, weight=1)
+        ttk.Label(L, text="Принтер: выберите из списка (USB/драйвер) или впишите IP для сети.").pack(anchor="w")
         ttk.Label(L, text="Имена (одна этикетка = одна строка;\nдля двух строк на этикетке разделите знаком |):").pack(anchor="w")
         s.txt = tk.Text(L, width=32, height=10, font=("Arial", 12)); s.txt.pack(); s.txt.insert("1.0", "Анна\nМихаил|Иванов")
         s.txt.bind("<KeyRelease>", lambda e: s.preview())
         def row(label, widget):
             f = ttk.Frame(L); f.pack(fill="x", pady=1); ttk.Label(f, text=label, width=20).pack(side="left"); widget(f).pack(side="left")
         ent = lambda k, w=8: (lambda f: ttk.Entry(f, textvariable=s.v[k], width=w))
-        row("Принтер:", lambda f: ttk.Combobox(f, textvariable=s.v["printer"], values=list_printers(), width=26))
+        row("Принтер:", lambda f: ttk.Combobox(f, textvariable=s.v["printer"], values=list_printers(), width=26))  # можно ввести IP принтера, например 192.168.1.50
         row("Ширина ленты, мм:", ent("width")); row("Длина этикетки, мм:", ent("length")); row("Поля, мм:", ent("margin"))
         row("Шрифт:", lambda f: ttk.Combobox(f, textvariable=s.v["font"], values=list(s.fonts), width=24))
         row("Размер шрифта, мм (0=авто):", ent("font_size"))
@@ -162,7 +192,7 @@ class App(tk.Tk):
 
     def opts(s):
         f = s.v["font"].get()
-        path = s.fonts.get(f) or next(iter(s.fonts.values()), None)
+        path = s.fonts.get(f) or next((p for n, p in s.fonts.items() if n.lower() == f.lower()), None) or next(iter(s.fonts.values()), None)
         if not path: raise RuntimeError("Не найдены шрифты .ttf")
         g = lambda k: float(s.v[k].get().replace(",", "."))
         return dict(width=g("width"), length=g("length"), margin=g("margin"), font_path=path, font_size=g("font_size"),
