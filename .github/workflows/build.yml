@@ -1,5 +1,11 @@
 name: build-exe
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -11,3 +17,9 @@ jobs:
       - run: pyinstaller --onefile --windowed --name RibbonPrint ribbon_print.py
       - uses: actions/upload-artifact@v4
         with: { name: RibbonPrint-exe, path: dist/RibbonPrint.exe }
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/RibbonPrint.exe
+          generate_release_notes: true
