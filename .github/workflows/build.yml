@@ -4,6 +4,11 @@ on:
     branches: ["**"]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Тег релиза (например v1.1). Пусто = только собрать"
+        required: false
+        default: ""
 permissions:
   contents: write
 jobs:
@@ -18,8 +23,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: RibbonPrint-exe, path: dist/RibbonPrint.exe }
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.inputs.release_tag || github.ref_name }}
+          target_commitish: ${{ github.sha }}
           files: dist/RibbonPrint.exe
           generate_release_notes: true
