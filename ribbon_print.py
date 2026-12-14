@@ -114,6 +114,13 @@ def tspl(img_h, o, copies):
 
 def send_raw(printer, payload):
     import re, socket
+    if re.fullmatch(r"\s*(COM\d+|/dev/\S+)\s*", printer, re.I):  # Bluetooth/USB-serial: COM-порт (115200 бод)
+        import serial
+        with serial.Serial(printer.strip(), 115200, timeout=10, write_timeout=30) as p:
+            for i in range(0, len(payload), 1024):
+                p.write(payload[i:i + 1024])
+            p.flush()
+        return
     m = re.fullmatch(r"\s*([\w.\-]+):?(\d+)?\s*", printer)
     if m and re.fullmatch(r"\d+\.\d+\.\d+\.\d+", m.group(1)):  # сетевой принтер: IP[:порт], по умолчанию 9100
         with socket.create_connection((m.group(1), int(m.group(2) or 9100)), timeout=10) as c:
@@ -133,7 +140,17 @@ def send_raw(printer, payload):
     finally:
         win32print.ClosePrinter(hp)
 
+def list_com_ports():
+    try:
+        from serial.tools import list_ports
+        return [p.device for p in list_ports.comports()]
+    except Exception:
+        return []
+
 def list_printers():
+    return list_printers_os() + list_com_ports()
+
+def list_printers_os():
     if sys.platform != "win32":
         import subprocess
         try: return subprocess.run(["lpstat", "-e"], capture_output=True, text=True).stdout.split()
@@ -158,7 +175,7 @@ class App(tk.Tk):
         s.align = tk.StringVar(value="центр"); s.side = tk.StringVar(value="слева"); s.dir = tk.StringVar(value="вдоль ленты")
         L = ttk.Frame(s, padding=8); L.grid(row=0, column=0, sticky="n")
         R = ttk.Frame(s, padding=8); R.grid(row=0, column=1, sticky="nsew"); s.columnconfigure(1, weight=1); s.rowconfigure(0, weight=1)
-        ttk.Label(L, text="Принтер: выберите из списка (USB/драйвер) или впишите IP для сети.").pack(anchor="w")
+        ttk.Label(L, text="Принтер: из списка (USB/драйвер/Bluetooth COM) или IP для сети.").pack(anchor="w")
         ttk.Label(L, text="Имена (одна этикетка = одна строка;\nдля двух строк на этикетке разделите знаком |):").pack(anchor="w")
         s.txt = tk.Text(L, width=32, height=10, font=("Arial", 12)); s.txt.pack(); s.txt.insert("1.0", "Анна\nМихаил|Иванов")
         s.txt.bind("<KeyRelease>", lambda e: s.preview())
